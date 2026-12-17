@@ -923,6 +923,11 @@ class Session:
         )
         if planning and not self.local and self.mode == "background" and resolve_platform(self.platform) == "macos":
             b.hints.append(BACKGROUND_HINT)
+        if planning and not self.local and not guide and resolve_platform(self.platform) == "windows":
+            b.hints.append(
+                'On this Windows app client you can also use open "App" (e.g. open "chrome", open "brave") or '
+                'open "https://..." directly instead of pressing win and typing in Start search.'
+            )
         if planning and self.draw_notes:
             b.hints.extend(self.draw_notes)
             self.draw_notes = []

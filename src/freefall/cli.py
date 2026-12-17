@@ -1399,6 +1399,9 @@ def build_parser() -> argparse.ArgumentParser:
     nr.add_argument("app")
     nsub.add_parser("clear", help="forget all notes for all apps")
     notes.set_defaults(func=cmd_notes)
+    app_p = sub.add_parser("app", help="launch the Freefall desktop GUI app (Windows)")
+    app_p.add_argument("--onboarding", action="store_true", help="open the setup wizard on launch")
+    app_p.set_defaults(func=cmd_app)
     return p
 
 
@@ -1588,6 +1591,13 @@ def exit_with_app(stdin=None) -> None:
         os.kill(os.getpid(), signal.SIGTERM)
 
     threading.Thread(target=watch, name="exit-with-app", daemon=True).start()
+
+
+def cmd_app(args) -> int:
+    from .win_app import main as app_main
+
+    argv = ["--onboarding"] if getattr(args, "onboarding", False) else []
+    return app_main(argv)
 
 
 def cmd_serve(args):
