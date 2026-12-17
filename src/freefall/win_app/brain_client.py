@@ -484,7 +484,11 @@ class BrainClient(QObject):
 
         self._audio_recording = True
         self._audio_seq = 0
-        self._vad = EnergyVAD(rate=24000, hangover_ms=450, start_ms=90) if (continuous and not for_live) else None
+        self._vad = (
+            EnergyVAD(rate=24000, min_db=-38.0, margin_db=14.0, hangover_ms=500, start_ms=100)
+            if (continuous and not for_live)
+            else None
+        )
         self._vad_in_speech = False
         self.recording_changed.emit(True)
 
@@ -980,7 +984,7 @@ class BrainClient(QObject):
 
         if cmd.verb == "open":
             try:
-                msg = await asyncio.to_thread(execute_open, cmd.args["target"], dry_run=(mode != "drive"))
+                msg = await asyncio.to_thread(execute_open, cmd.args["text"], dry_run=(mode != "drive"))
                 via = "hid-events" if mode == "drive" else "dry-run"
                 return {
                     "cmd_id": cmd_id,

@@ -75,6 +75,33 @@ def test_win_open_resolution() -> None:
         assert msg.startswith("would open exe:")
 
 
+def test_brain_client_execute_open_uses_text_arg(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    pytest.importorskip("PySide6")
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    monkeypatch.setenv("FREEFALL_DATA_DIR", str(tmp_path))
+
+    import asyncio
+
+    from PySide6.QtWidgets import QApplication
+    from freefall.types import DisplayGeometry
+    from freefall.win_app.brain_client import BrainClient
+
+    _ = QApplication.instance() or QApplication([])
+    client = BrainClient(WindowsAppPrefs(provider="fake:demo"))
+    disp = DisplayGeometry(1, 0.0, 0.0, 1280.0, 720.0, 1.0, True)
+    res = asyncio.run(
+        client._execute_one(
+            {"cmd_id": "c_1"},
+            'open "https://example.com"',
+            "dry-run",
+            None,
+            disp,
+        )
+    )
+    assert res["ok"] is True
+    assert res["observed"]["opened_app"] == "would open url: https://example.com"
+
+
 def test_qt_widgets_instantiate_offscreen(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     pytest.importorskip("PySide6")
     monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")

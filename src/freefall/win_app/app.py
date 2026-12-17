@@ -434,12 +434,39 @@ class FreefallWindowsApp(QObject):
             self.overlay.set_state_label("Listening", notice=text.strip(), ttl_s=2.5)
 
 
+def _acquire_single_instance() -> int | None:
+    """Prevent two tray instances from fighting over the brain port."""
+    if sys.platform != "win32":
+        return 1
+    try:
+        kernel32 = ctypes.windll.kernel32
+        handle = kernel32.CreateMutexW(None, False, "Local\\FreefallWindowsApp")
+        if not handle:
+            return 1
+        if kernel32.GetLastError() == 183:  # ERROR_ALREADY_EXISTS
+            kernel32.CloseHandle(handle)
+            return None
+        return int(handle)
+    except Exception:
+        return 1
+
+
 def run_app(*, force_onboarding: bool = False) -> int:
     ensure_dpi_aware()
+    mutex = _acquire_single_instance()
+    if mutex is None:
+        return 0
     qt_app = QApplication(sys.argv)
     qt_app.setApplicationName("Freefall")
     qt_app.setQuitOnLastWindowClosed(False)
     qt_app.setStyleSheet(BASE_QSS)
 
     _controller = FreefallWindowsApp(qt_app, force_onboarding=force_onboarding)
-    return int(qt_app.exec())
+    try:
+        return int(qt_app.exec())
+    finally:
+        if sys.platform == "win32" and isinstance(mutex, int) and mutex > 1:
+            try:
+                ctypes.windll.kernel32.CloseHandle(mutex)
+            except Exception:
+                pass
