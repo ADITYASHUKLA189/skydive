@@ -31,6 +31,7 @@ from ..act.executor import INPUT_VERBS, Executor
 from ..act.interrupt import UserInputMonitor
 from ..act.mapping import Mapping
 from ..act.windows import WindowsBackend
+from ..audio.vad import EnergyVAD
 from ..capture.backends import MSSBackend
 from ..capture.displays import list_displays, pick_display
 from ..capture.displays_win import cursor_position
@@ -141,6 +142,9 @@ class BrainLauncher:
         env["FREEFALL_APP_KEYS"] = ",".join(supplied)
         env["FREEFALL_DATA_DIR"] = str(data_root())
         env["FREEFALL_EXIT_WITH_APP"] = "1"
+        env["FREEFALL_LIVE_PROVIDER"] = prefs.live_provider
+        if prefs.provider.startswith(("gemini:", "google:")) and not env.get("FREEFALL_GROUNDER"):
+            env["FREEFALL_GROUNDER"] = prefs.provider
         return env, token
 
     def ensure_running(self, prefs: WindowsAppPrefs) -> tuple[bool, str | None, str | None]:
@@ -249,6 +253,9 @@ class BrainClient(QObject):
     esc_cleared_drawings = Signal()
     voice_level = Signal(float)
     recording_changed = Signal(bool)
+    continuous_changed = Signal(bool)
+    live_state_changed = Signal(bool, str, str)  # on, provider, error
+    live_transcript = Signal(str, str, bool)  # role, text, final
     frame_size_changed = Signal(int, int)
 
     def __init__(self, prefs: WindowsAppPrefs, parent: QObject | None = None) -> None:
@@ -272,7 +279,12 @@ class BrainClient(QObject):
         self._executing_commands = False
         self._awaiting_confirm = False
         self._audio_recording = False
+        self._continuous_voice = False
+        self._live_on = False
+        self._vad: EnergyVAD | None = None
+        self._vad_in_speech = False
         self._audio_stream = None
+        self._out_stream = None
         self._audio_seq = 0
         self._last_esc_t = 0.0
 
@@ -292,7 +304,10 @@ class BrainClient(QObject):
 
     def stop(self) -> None:
         self._stop_flag.set()
+        self._live_on = False
+        self._continuous_voice = False
         self.stop_voice_capture(send_end=False)
+        self._close_output_audio()
         if self._loop is not None and self._ws is not None:
             asyncio.run_coroutine_threadsafe(self._close_ws(), self._loop)
         if self._loop is not None and self._reconnect_event is not None:
@@ -376,7 +391,7 @@ class BrainClient(QObject):
         text = self.prefs.memory_text.strip() if self.prefs.memory_enabled else ""
         self._send_json("memory.set", {"text": text[:2000]})
 
-    # ------------------------------------------------------------ Voice capture
+    # ------------------------------------------------------------ Voice & Live
     @staticmethod
     def voice_available() -> bool:
         try:
@@ -386,7 +401,78 @@ class BrainClient(QObject):
         except Exception:
             return False
 
-    def start_voice_capture(self) -> tuple[bool, str | None]:
+    def _send_audio_pcm(self, pcm: bytes) -> None:
+        if self._loop is None or self._ws is None or not pcm:
+            return
+        self._audio_seq += 1
+        packet = HEADER.pack(2, self._clock.now(), self._audio_seq) + pcm
+        asyncio.run_coroutine_threadsafe(self._send_bytes(packet), self._loop)
+
+    def _play_voice_out(self, pcm: bytes) -> None:
+        if not self.prefs.speak_replies or not pcm:
+            return
+        try:
+            import sounddevice as sd
+
+            if self._out_stream is None:
+                self._out_stream = sd.RawOutputStream(samplerate=24000, channels=1, dtype="int16")
+                self._out_stream.start()
+            self._out_stream.write(pcm)
+        except Exception:
+            self._close_output_audio()
+
+    def _close_output_audio(self) -> None:
+        stream = self._out_stream
+        self._out_stream = None
+        if stream is not None:
+            try:
+                stream.stop()
+                stream.close()
+            except Exception:
+                pass
+
+    def start_live(self) -> tuple[bool, str | None]:
+        if not self._ws:
+            return False, "Not connected to brain."
+        if self._live_on:
+            return True, None
+        self.stop_voice_capture(send_end=False)
+        ok, err = self.start_voice_capture(continuous=False, for_live=True)
+        if not ok:
+            return False, err
+        self._send_json(
+            "live.start",
+            {"provider": self.prefs.live_provider, "speak": bool(self.prefs.speak_replies)},
+        )
+        return True, None
+
+    def stop_live(self) -> None:
+        was_live = self._live_on
+        self._live_on = False
+        self._send_json("live.stop", {})
+        self.stop_voice_capture(send_end=False)
+        self._close_output_audio()
+        if was_live:
+            self.live_state_changed.emit(False, self.prefs.live_provider, "")
+
+    def start_continuous_voice(self) -> tuple[bool, str | None]:
+        if self._continuous_voice and self._audio_recording:
+            return True, None
+        self.stop_voice_capture(send_end=False)
+        ok, err = self.start_voice_capture(continuous=True, for_live=False)
+        if ok:
+            self._continuous_voice = True
+            self.continuous_changed.emit(True)
+        return ok, err
+
+    def stop_continuous_voice(self) -> None:
+        was = self._continuous_voice
+        self._continuous_voice = False
+        self.stop_voice_capture(send_end=False)
+        if was:
+            self.continuous_changed.emit(False)
+
+    def start_voice_capture(self, *, continuous: bool = False, for_live: bool = False) -> tuple[bool, str | None]:
         if self._audio_recording:
             return True, None
         if not self._ws:
@@ -398,13 +484,14 @@ class BrainClient(QObject):
 
         self._audio_recording = True
         self._audio_seq = 0
+        self._vad = EnergyVAD(rate=24000, hangover_ms=450, start_ms=90) if (continuous and not for_live) else None
+        self._vad_in_speech = False
         self.recording_changed.emit(True)
 
         def callback(indata, frames, _time_info, _status) -> None:
             if not self._audio_recording or self._loop is None or self._ws is None:
                 return
             pcm = bytes(indata)
-            # Compute normalized peak level for UI feedback without numpy
             peak = 0
             for i in range(0, min(len(pcm), 400), 2):
                 sample = int.from_bytes(pcm[i : i + 2], "little", signed=True)
@@ -412,9 +499,32 @@ class BrainClient(QObject):
                 if val > peak:
                     peak = val
             self.voice_level.emit(min(1.0, peak / 22000.0))
-            self._audio_seq += 1
-            packet = HEADER.pack(2, self._clock.now(), self._audio_seq) + pcm
-            asyncio.run_coroutine_threadsafe(self._send_bytes(packet), self._loop)
+
+            if self._live_on or for_live:
+                self._send_audio_pcm(pcm)
+                return
+
+            if self._vad is not None:
+                events = self._vad.feed(pcm, emit_speech=False)
+                sent_full = False
+                for ev in events:
+                    if ev.kind == "start":
+                        self._vad_in_speech = True
+                        pre = self._vad.utterance()
+                        if pre:
+                            self._send_audio_pcm(pre)
+                            sent_full = True
+                    elif ev.kind == "end":
+                        if not sent_full and self._vad_in_speech:
+                            self._send_audio_pcm(pcm)
+                        self._vad_in_speech = False
+                        self._send_json("input.audio.end", {})
+                        return
+                if self._vad_in_speech and not sent_full:
+                    self._send_audio_pcm(pcm)
+                return
+
+            self._send_audio_pcm(pcm)
 
         try:
             self._audio_stream = sd.RawInputStream(
@@ -429,12 +539,18 @@ class BrainClient(QObject):
         except Exception as exc:
             self._audio_recording = False
             self._audio_stream = None
+            self._vad = None
+            self._vad_in_speech = False
             self.recording_changed.emit(False)
             return False, f"Microphone error: {exc}"
 
     def stop_voice_capture(self, *, send_end: bool = True) -> None:
         was_recording = self._audio_recording
+        was_vad = self._vad is not None and self._vad_in_speech
         self._audio_recording = False
+        self._continuous_voice = False
+        self._vad = None
+        self._vad_in_speech = False
         stream = self._audio_stream
         self._audio_stream = None
         if stream is not None:
@@ -445,13 +561,16 @@ class BrainClient(QObject):
                 pass
         if was_recording:
             self.recording_changed.emit(False)
+            self.continuous_changed.emit(False)
             self.voice_level.emit(0.0)
-            if send_end:
+            if send_end or was_vad:
                 self._send_json("input.audio.end", {})
 
     # ------------------------------------------------------------ Async internals
     def _capabilities(self) -> list[str]:
-        caps = []
+        caps = ["live"]
+        if self.prefs.speak_replies:
+            caps.append("voice.out")
         if self.prefs.drawing_on:
             caps.append("draw")
         return caps
@@ -731,6 +850,10 @@ class BrainClient(QObject):
     async def _recv_loop(self, ws) -> None:
         async for raw in ws:
             if isinstance(raw, bytes):
+                if len(raw) > HEADER.size:
+                    kind, _ts, _seq = HEADER.unpack_from(raw)
+                    if kind == 3:
+                        await asyncio.to_thread(self._play_voice_out, raw[HEADER.size :])
                 continue
             event = json.loads(raw)
             etype = event.get("type")
@@ -769,6 +892,27 @@ class BrainClient(QObject):
                     self.safety_target.emit(str(data.get("cmd_id", "")), {}, True)
             elif etype == "ink.draw":
                 self.ink_draw.emit(data)
+            elif etype == "live.state":
+                on = bool(data.get("on"))
+                prov = str(data.get("provider") or "")
+                err = str(data.get("error") or "")
+                self._live_on = on
+                if not on:
+                    self.stop_voice_capture(send_end=False)
+                    self._close_output_audio()
+                self.live_state_changed.emit(on, prov, err)
+            elif etype == "live.transcript":
+                self.live_transcript.emit(
+                    str(data.get("role", "agent")),
+                    str(data.get("text", "")),
+                    bool(data.get("final", False)),
+                )
+            elif etype == "live.activity":
+                who = data.get("who")
+                active = bool(data.get("active"))
+                if active and who in {"agent", "user"}:
+                    next_label = "Working" if who == "agent" else "Listening"
+                    self.label_changed.emit(next_label)
             elif etype == "computer.commands":
                 await self._handle_commands(ws, data.get("cmds", []))
 

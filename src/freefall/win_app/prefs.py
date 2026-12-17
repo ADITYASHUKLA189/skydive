@@ -158,6 +158,8 @@ class WindowsAppPrefs:
     decider: str = "local"
     stt: str = "openai:gpt-4o-mini-transcribe"
     stt_language: str = ""
+    live_provider: str = "gemini-live:gemini-4-live"
+    continuous_voice: bool = False
     mode: str = "dry-run"
     drive_consent: bool = False
     confirm_risky: bool = True

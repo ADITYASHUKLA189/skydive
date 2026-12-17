@@ -42,6 +42,8 @@ class PopoverWindow(QWidget):
         self._activity_label = "Ready"
         self._current_task: TaskItem | None = None
         self._recording = False
+        self._continuous_on = False
+        self._live_on = False
 
         self.setWindowFlags(
             Qt.WindowType.FramelessWindowHint
@@ -150,6 +152,28 @@ class PopoverWindow(QWidget):
         self._voice_bar.setMaximum(100)
         self._voice_bar.hide()
         root.addWidget(self._voice_bar)
+
+        # Continuous voice & Live mode bar
+        voice_row = QHBoxLayout()
+        voice_row.setSpacing(6)
+        self._live_btn = QPushButton("Live (Realtime)", self._shell)
+        self._live_btn.setToolTip("Always-on realtime voice + screen mode (acts rapidly while you talk)")
+        self._live_btn.setCheckable(True)
+        self._live_btn.clicked.connect(self._toggle_live)
+        voice_row.addWidget(self._live_btn, 1)
+
+        self._cont_btn = QPushButton("Hands-Free (VAD)", self._shell)
+        self._cont_btn.setToolTip("Continuously listen and run each spoken command automatically")
+        self._cont_btn.setCheckable(True)
+        self._cont_btn.clicked.connect(self._toggle_continuous)
+        voice_row.addWidget(self._cont_btn, 1)
+        root.addLayout(voice_row)
+
+        self._live_lbl = QLabel("", self._shell)
+        self._live_lbl.setWordWrap(True)
+        self._live_lbl.setStyleSheet(f"color: {PALETTE['sky']}; font-size: 11px;")
+        self._live_lbl.hide()
+        root.addWidget(self._live_lbl)
 
         self._hint_lbl = QLabel("", self._shell)
         self._hint_lbl.setStyleSheet(f"color: {PALETTE['ink3']}; font-size: 11px;")
@@ -267,9 +291,15 @@ class PopoverWindow(QWidget):
             self._share_lbl.setText(f"Model: {self.prefs.provider}")
         self._refresh_banner()
         self._refresh_recent()
-        self._mic_btn.setEnabled(self.client.voice_available())
-        if not self.client.voice_available():
-            self._mic_btn.setToolTip("Install voice extra: pip install -e '.[voice]'")
+        voice_ok = self.client.voice_available()
+        self._mic_btn.setEnabled(voice_ok and not self._live_on and not self._continuous_on)
+        self._live_btn.setEnabled(voice_ok)
+        self._cont_btn.setEnabled(voice_ok and not self._live_on)
+        if not voice_ok:
+            tip = "Install voice extra: pip install -e '.[voice]'"
+            self._mic_btn.setToolTip(tip)
+            self._live_btn.setToolTip(tip)
+            self._cont_btn.setToolTip(tip)
 
     def _refresh_recent(self) -> None:
         self._recent_list.clear()
@@ -402,11 +432,56 @@ class PopoverWindow(QWidget):
 
     def set_recording(self, recording: bool) -> None:
         self._recording = recording
-        self._mic_btn.setText("Send Mic" if recording else "Mic")
-        self._mic_btn.setObjectName("DangerBtn" if recording else "")
+        if self._live_on or self._continuous_on:
+            self._mic_btn.setText("Mic")
+            self._mic_btn.setObjectName("")
+        else:
+            self._mic_btn.setText("Send Mic" if recording else "Mic")
+            self._mic_btn.setObjectName("DangerBtn" if recording else "")
         self._mic_btn.style().unpolish(self._mic_btn)
         self._mic_btn.style().polish(self._mic_btn)
         self._voice_bar.setVisible(recording)
+
+    def set_continuous_state(self, on: bool) -> None:
+        self._continuous_on = on
+        self._cont_btn.setChecked(on)
+        self._cont_btn.setText("Hands-Free: ON" if on else "Hands-Free (VAD)")
+        self._cont_btn.setObjectName("PrimaryBtn" if on else "")
+        self._cont_btn.style().unpolish(self._cont_btn)
+        self._cont_btn.style().polish(self._cont_btn)
+        if on:
+            self._live_lbl.setText("Listening continuously — speak anytime (say 'stop' to cancel).")
+            self._live_lbl.show()
+        elif not self._live_on:
+            self._live_lbl.hide()
+        self.refresh_from_prefs()
+
+    def set_live_state(self, on: bool, provider: str, error: str) -> None:
+        self._live_on = on
+        self._live_btn.setChecked(on)
+        self._live_btn.setText("Live: ON" if on else "Live (Realtime)")
+        self._live_btn.setObjectName("PrimaryBtn" if on else "")
+        self._live_btn.style().unpolish(self._live_btn)
+        self._live_btn.style().polish(self._live_btn)
+        if on:
+            self._live_lbl.setText(f"Live connected ({provider}) — talk continuously.")
+            self._live_lbl.show()
+        elif error:
+            self._live_lbl.setText(f"Live stopped: {error}")
+            self._live_lbl.show()
+        elif not self._continuous_on:
+            self._live_lbl.hide()
+        self.refresh_from_prefs()
+
+    def set_live_transcript(self, role: str, text: str, _final: bool) -> None:
+        clean = text.strip()
+        if not clean:
+            return
+        who = "You" if role == "user" else "Freefall"
+        self._live_lbl.setText(f"{who}: {clean}")
+        self._live_lbl.show()
+        if role == "agent":
+            self.show_answer(clean)
 
     def set_voice_level(self, level: float) -> None:
         self._voice_bar.setValue(int(max(0.0, min(1.0, level)) * 100))
@@ -438,6 +513,33 @@ class PopoverWindow(QWidget):
             ok, err = self.client.start_voice_capture()
             if not ok and err:
                 QMessageBox.information(self, "Voice input", err)
+
+    def _toggle_live(self) -> None:
+        if self._live_on:
+            self.client.stop_live()
+            return
+        ok, err = self.client.start_live()
+        if not ok and err:
+            self._live_btn.setChecked(False)
+            QMessageBox.information(self, "Live mode", err)
+        elif self.prefs.mode == "drive":
+            self.hide()
+
+    def _toggle_continuous(self) -> None:
+        if self._continuous_on:
+            self.prefs.continuous_voice = False
+            self.prefs.save()
+            self.client.stop_continuous_voice()
+            return
+        ok, err = self.client.start_continuous_voice()
+        if not ok and err:
+            self._cont_btn.setChecked(False)
+            QMessageBox.information(self, "Hands-Free voice", err)
+        else:
+            self.prefs.continuous_voice = True
+            self.prefs.save()
+            if self.prefs.mode == "drive":
+                self.hide()
 
     def _select_mode(self, mode: str) -> None:
         if mode == "drive" and not self.prefs.drive_consent:

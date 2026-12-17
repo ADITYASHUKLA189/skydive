@@ -206,6 +206,16 @@ class SettingsWindow(QWidget):
         self._stt_lang.setPlaceholderText("auto (or ISO code: en, es, fr, de, hi, zh...)")
         form.addRow("Spoken language", self._stt_lang)
 
+        self._live_provider = QLineEdit(w)
+        self._live_provider.setPlaceholderText("gemini-live:gemini-4-live")
+        form.addRow("Live realtime model", self._live_provider)
+
+        self._speak_replies = QCheckBox("Speak Live replies aloud", w)
+        form.addRow("", self._speak_replies)
+
+        self._cont_voice = QCheckBox("Keep Hands-Free (VAD) voice listening on startup", w)
+        form.addRow("", self._cont_voice)
+
         mic_status = "Ready (sounddevice installed)" if BrainClient.voice_available() else "Missing sounddevice: pip install -e \".[voice]\""
         form.addRow("Microphone", QLabel(mic_status, w))
         return w
@@ -306,6 +316,9 @@ class SettingsWindow(QWidget):
         s_idx = self._stt_combo.findData(self.prefs.stt)
         self._stt_combo.setCurrentIndex(s_idx if s_idx >= 0 else 0)
         self._stt_lang.setText(self.prefs.stt_language)
+        self._live_provider.setText(self.prefs.live_provider)
+        self._speak_replies.setChecked(self.prefs.speak_replies)
+        self._cont_voice.setChecked(self.prefs.continuous_voice)
 
         self._confirm_risky.setChecked(self.prefs.confirm_risky)
         self._countdown_spin.setValue(self.prefs.countdown_s)
@@ -390,7 +403,13 @@ class SettingsWindow(QWidget):
 
     def _save_and_apply(self) -> None:
         old_brain = (self.prefs.provider, self.prefs.decider, self.prefs.stt, self.prefs.stt_language, self.prefs.brain_url)
-        old_sess = (self.prefs.mode, self.prefs.drive_consent, self.prefs.confirm_risky, self.prefs.drawing_on)
+        old_sess = (
+            self.prefs.mode,
+            self.prefs.drive_consent,
+            self.prefs.confirm_risky,
+            self.prefs.drawing_on,
+            self.prefs.speak_replies,
+        )
 
         self.prefs.drive_consent = self._drive_consent.isChecked()
         chosen_mode = str(self._mode_combo.currentData() or "dry-run")
@@ -408,6 +427,9 @@ class SettingsWindow(QWidget):
         self.prefs.decider = str(self._decider_combo.currentData() or "local")
         self.prefs.stt = str(self._stt_combo.currentData() or "openai:gpt-4o-mini-transcribe")
         self.prefs.stt_language = self._stt_lang.text().strip()
+        self.prefs.live_provider = self._live_provider.text().strip() or "gemini-live:gemini-4-live"
+        self.prefs.speak_replies = self._speak_replies.isChecked()
+        self.prefs.continuous_voice = self._cont_voice.isChecked()
 
         self.prefs.confirm_risky = self._confirm_risky.isChecked()
         self.prefs.countdown_s = int(self._countdown_spin.value())
@@ -417,7 +439,13 @@ class SettingsWindow(QWidget):
         self.prefs.save()
 
         new_brain = (self.prefs.provider, self.prefs.decider, self.prefs.stt, self.prefs.stt_language, self.prefs.brain_url)
-        new_sess = (self.prefs.mode, self.prefs.drive_consent, self.prefs.confirm_risky, self.prefs.drawing_on)
+        new_sess = (
+            self.prefs.mode,
+            self.prefs.drive_consent,
+            self.prefs.confirm_risky,
+            self.prefs.drawing_on,
+            self.prefs.speak_replies,
+        )
 
         self.memory_updated.emit()
         self.prefs_applied.emit(new_brain != old_brain, (new_brain != old_brain) or (new_sess != old_sess))

@@ -197,6 +197,9 @@ class FreefallWindowsApp(QObject):
         self.client.ink_draw.connect(self._on_ink_draw)
         self.client.copy_image_requested.connect(self._on_copy_image)
         self.client.recording_changed.connect(self.popover.set_recording)
+        self.client.continuous_changed.connect(self.popover.set_continuous_state)
+        self.client.live_state_changed.connect(self._on_live_state)
+        self.client.live_transcript.connect(self._on_live_transcript)
         self.client.voice_level.connect(self._on_voice_level)
         self.client.frame_size_changed.connect(self._on_frame_size)
 
@@ -304,6 +307,8 @@ class FreefallWindowsApp(QObject):
             "unreachable": PALETTE["cutaway"],
         }.get(state, PALETTE["ink3"])
         self.tray.setIcon(_make_tray_icon(color))
+        if state == "connected" and self.prefs.continuous_voice:
+            self.client.start_continuous_voice()
 
     def _on_label_changed(self, label: str) -> None:
         self.popover.set_activity_label(label)
@@ -415,6 +420,18 @@ class FreefallWindowsApp(QObject):
     def _on_voice_level(self, level: float) -> None:
         self.popover.set_voice_level(level)
         self.overlay.set_voice_level(level)
+
+    def _on_live_state(self, on: bool, provider: str, error: str) -> None:
+        self.popover.set_live_state(on, provider, error)
+        if on:
+            self.overlay.set_state_label("Listening", notice="Live mode on", ttl_s=2.0)
+        elif error:
+            self.overlay.set_state_label("Error", notice=error, ttl_s=3.5)
+
+    def _on_live_transcript(self, role: str, text: str, final: bool) -> None:
+        self.popover.set_live_transcript(role, text, final)
+        if role == "user" and text.strip():
+            self.overlay.set_state_label("Listening", notice=text.strip(), ttl_s=2.5)
 
 
 def run_app(*, force_onboarding: bool = False) -> int:

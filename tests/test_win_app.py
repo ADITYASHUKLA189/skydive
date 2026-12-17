@@ -10,7 +10,7 @@ import pytest
 
 from freefall.win_app import win_open
 from freefall.win_app.brain_client import OWNER_APP_ROLE, OWNER_BRAIN_ROLE, _owner_proof
-from freefall.win_app.prefs import WindowsAppPrefs, provider_display_name, provider_key_env
+from freefall.win_app.prefs import WindowsAppPrefs, default_stt_for_provider, provider_display_name, provider_key_env
 
 
 def test_prefs_roundtrip_and_drive_gate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -46,6 +46,7 @@ def test_prefs_local_decider_for_local_provider() -> None:
     assert provider_key_env("fake:demo") is None
     assert provider_key_env("gemini:gemini-3.1-flash-lite") == "GEMINI_API_KEY"
     assert provider_display_name("openrouter:anthropic/claude-haiku-5.5") == "OpenRouter"
+    assert default_stt_for_provider("gemini:gemini-3.1-flash-lite") == "gemini:gemini-3.1-flash-lite"
 
 
 def test_owner_proof_hmac() -> None:
@@ -108,6 +109,9 @@ def test_qt_widgets_instantiate_offscreen(tmp_path: Path, monkeypatch: pytest.Mo
 
     popover = PopoverWindow(prefs, client)
     popover.show_answer("Done!")
+    popover.set_continuous_state(True)
+    popover.set_live_state(True, "gemini-live:gemini-4-live", "")
+    popover.set_live_transcript("user", "open chrome", True)
     popover.set_task(TaskItem(task_id="1", title="show me a dry run", state="done", steps=[TaskStep("c1", "move 640 360", "done")]))
 
     onboarding = OnboardingWindow(prefs)
