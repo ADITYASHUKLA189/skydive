@@ -31,8 +31,12 @@ def heard_speech(pcm: bytes, rate: int) -> bool:
     return any(rms_dbfs(pcm[i : i + step]) > SILENCE_DBFS for i in range(0, len(pcm), step))
 
 
-# [BLANK_AUDIO], [ Silence ], (coughs), (music), *laughs*, ♪ ... ♪
-_TAGS = re.compile(r"\[[^\]]*\]|\([^)]*\)|\*[^*]*\*|[♪♫]+")
+# [BLANK_AUDIO], [ Silence ], (coughs), (music), *laughs*, ♪ ... ♪, and WebVTT timestamps
+_TAGS = re.compile(
+    r"\[[^\]]*\]|\([^)]*\)|\*[^*]*\*|[♪♫]+|"
+    r"\b\d{1,2}:\d{2}(?::\d{2})?(?:[.,]\d+)?(?:\s*-->\s*\d{1,2}:\d{2}(?::\d{2})?(?:[.,]\d+)?)?\b"
+)
+_NOISE_WORDS = frozenset({"cough", "coughs", "coughing", "sigh", "sighs", "sighing", "sneeze", "yawn", "sniff", "um", "uh", "hmm", "mhm"})
 
 
 def clean_transcript(text: str) -> str:
@@ -40,7 +44,11 @@ def clean_transcript(text: str) -> str:
     words = _TAGS.sub(" ", text or "")
     if not any(unicodedata.category(ch)[0] in "LN" for ch in words):
         return ""
-    return " ".join(words.split())
+    cleaned = " ".join(words.split())
+    bare = re.sub(r"[^\w\s]", "", cleaned.lower()).strip()
+    if bare in _NOISE_WORDS:
+        return ""
+    return cleaned
 
 
 def _norm(text: str) -> str:

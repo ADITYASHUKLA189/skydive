@@ -38,6 +38,37 @@ def test_prefs_roundtrip_and_drive_gate(tmp_path: Path, monkeypatch: pytest.Monk
     assert loaded.countdown_s == 60
     assert loaded.recent_prompts == ["open notepad", "scroll down"]
     assert loaded.effective_decider() == "structured:openrouter:google/gemini-3.1-flash-lite"
+    assert loaded.max_turns == 24
+    assert loaded.max_seconds == 300
+
+
+def test_clean_transcript_drops_timestamps_and_noise() -> None:
+    from freefall.audio.utterance import clean_transcript
+
+    assert clean_transcript("00:00:00") == ""
+    assert clean_transcript("00:00:00.000 --> 00:00:05.000") == ""
+    assert clean_transcript("cough") == ""
+    assert clean_transcript("open chrome") == "open chrome"
+
+
+def test_stale_tolerates_subtle_noise_but_catches_real_change() -> None:
+    from io import BytesIO
+    from PIL import Image
+    from freefall.commands import parse_line
+    from freefall.server.dispatch import stale
+    from freefall.types import Frame
+
+    def make_frame(color: tuple[int, int, int], t: float) -> Frame:
+        buf = BytesIO()
+        Image.new("RGB", (64, 64), color).save(buf, "JPEG", quality=95)
+        return Frame(buf.getvalue(), 64, 64, t=t, seq=1)
+
+    cmd = parse_line("click 32 32")
+    old = make_frame((20, 40, 200), 1.0)
+    jitter = make_frame((22, 41, 198), 4.0)
+    changed = make_frame((220, 20, 20), 4.0)
+    assert not stale(cmd, old, jitter, 4.0)
+    assert stale(cmd, old, changed, 4.0)
 
 
 def test_prefs_local_decider_for_local_provider() -> None:

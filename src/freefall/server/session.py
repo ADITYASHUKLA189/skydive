@@ -925,8 +925,10 @@ class Session:
             b.hints.append(BACKGROUND_HINT)
         if planning and not self.local and not guide and resolve_platform(self.platform) == "windows":
             b.hints.append(
-                'On this Windows app client you can also use open "App" (e.g. open "chrome", open "brave") or '
-                'open "https://..." directly instead of pressing win and typing in Start search.'
+                'On this Windows app client you can use open "App" (e.g. open "chrome", open "brave") or '
+                'open "https://..." directly instead of pressing win and typing in Start search. '
+                'To open a website, prefer open "https://..." directly. After open "...", end the turn '
+                "so you see the opened window in the next screenshot before clicking or typing."
             )
         if planning and self.draw_notes:
             b.hints.extend(self.draw_notes)

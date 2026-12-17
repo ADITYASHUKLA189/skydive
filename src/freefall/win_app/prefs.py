@@ -164,6 +164,8 @@ class WindowsAppPrefs:
     drive_consent: bool = False
     confirm_risky: bool = True
     countdown_s: int = 10
+    max_turns: int = 24
+    max_seconds: int = 300
     show_buddy: bool = True
     follow_cursor: bool = True
     drawing_on: bool = True
@@ -195,6 +197,8 @@ class WindowsAppPrefs:
         if prefs.mode == "drive" and not prefs.drive_consent:
             prefs.mode = "dry-run"
         prefs.countdown_s = max(3, min(60, int(prefs.countdown_s or 10)))
+        prefs.max_turns = max(6, min(100, int(getattr(prefs, "max_turns", 24) or 24)))
+        prefs.max_seconds = max(30, min(900, int(getattr(prefs, "max_seconds", 300) or 300)))
         if not isinstance(prefs.recent_prompts, list):
             prefs.recent_prompts = []
         prefs.recent_prompts = [str(p) for p in prefs.recent_prompts[:12] if isinstance(p, str)]

@@ -292,8 +292,9 @@ class FreefallWindowsApp(QObject):
             self.client.update_prefs(self.prefs, restart_brain=restart_brain, reconnect=reconnect)
 
     def _on_replay_requested(self, title: str) -> None:
-        self.prefs.mode = "dry-run"
-        self.prefs.save()
+        if self.prefs.mode == "guide" or (self.prefs.mode == "drive" and not self.prefs.drive_consent):
+            self.prefs.mode = "dry-run"
+            self.prefs.save()
         self.popover.refresh_from_prefs()
         self.client.update_prefs(self.prefs, restart_brain=False, reconnect=True)
         QTimer.singleShot(350, lambda: self.client.send_task(title, replay=True))

@@ -143,6 +143,8 @@ class BrainLauncher:
         env["FREEFALL_DATA_DIR"] = str(data_root())
         env["FREEFALL_EXIT_WITH_APP"] = "1"
         env["FREEFALL_LIVE_PROVIDER"] = prefs.live_provider
+        env.setdefault("FREEFALL_MAX_TURNS", str(prefs.max_turns))
+        env.setdefault("FREEFALL_MAX_SECONDS", str(float(prefs.max_seconds)))
         if prefs.provider.startswith(("gemini:", "google:")) and not env.get("FREEFALL_GROUNDER"):
             env["FREEFALL_GROUNDER"] = prefs.provider
         return env, token
@@ -984,13 +986,19 @@ class BrainClient(QObject):
 
         if cmd.verb == "open":
             try:
-                msg = await asyncio.to_thread(execute_open, cmd.args["text"], dry_run=(mode != "drive"))
+                target_text = cmd.args["text"].strip()
+                msg = await asyncio.to_thread(execute_open, target_text, dry_run=(mode != "drive"))
                 via = "hid-events" if mode == "drive" else "dry-run"
+                if mode == "drive":
+                    is_url = target_text.lower().startswith(("http://", "https://", "mailto:", "ms-settings:"))
+                    opened_label = target_text if is_url else (Path(target_text).stem or target_text)
+                else:
+                    opened_label = msg
                 return {
                     "cmd_id": cmd_id,
                     "ok": True,
                     "at": self._clock.now(),
-                    "observed": {"via": via, "opened_app": msg},
+                    "observed": {"via": via, "opened_app": opened_label},
                 }
             except ValueError as exc:
                 return {"cmd_id": cmd_id, "ok": False, "at": at, "error": str(exc)}

@@ -6,7 +6,7 @@ import uuid
 from contextlib import suppress
 from io import BytesIO
 
-from PIL import Image
+from PIL import Image, ImageChops, ImageStat
 from .. import draw
 from ..act.quartz import DryRunBackend
 from ..act.executor import Executor, ExecResult
@@ -100,11 +100,15 @@ def stale(cmd, frame, latest, now):
     u, v = cmd.args.get("x2", x), cmd.args.get("y2", y)
     box = (min(x, u) - 8, min(y, v) - 8, max(x, u) + 9, max(y, v) + 9)
 
-    def pixels(f):
+    def crop_img(f):
         with Image.open(BytesIO(f.jpeg)) as im:
-            return im.crop(box).tobytes()
+            return im.convert("RGB").crop(box)
 
-    return pixels(frame) != pixels(latest)
+    diff = ImageChops.difference(crop_img(frame), crop_img(latest))
+    # Tolerate subtle JPEG recompression / subpixel cursor jitter (~1-4/255)
+    # while still catching real UI changes in the target box.
+    mean_diff = sum(ImageStat.Stat(diff).mean) / 3.0
+    return mean_diff > 8.0
 
 
 def _reported_name(name: str) -> str:
@@ -543,6 +547,9 @@ class SessionBrain(Brain):
             self._refused_turn = True
             self.interrupt("command rejected")
             if error == "stale_target":
+                self.feedback.append(
+                    f"{cmd.raw} skipped (the screen changed since that screenshot); continue from the new screenshot."
+                )
                 if not await s.ring.wait_for(lambda f: f.seq > frame.seq, 5):
                     self.killswitch.trigger("no fresh frame")
             elif (hint := recoverable(error, s.mode)) and self._recoveries < MAX_RECOVERIES:

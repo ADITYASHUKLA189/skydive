@@ -345,6 +345,12 @@ class PopoverWindow(QWidget):
             self._banner_action = "models"
             self._banner.show()
             return
+        if self.prefs.mode == "dry-run" and self.prefs.drive_consent:
+            self._banner_lbl.setText("Dry-run mode active — Freefall won't click or type until you switch to Drive.")
+            self._banner_btn.setText("Use Drive")
+            self._banner_action = "drive"
+            self._banner.show()
+            return
         self._banner.hide()
 
     @staticmethod
@@ -361,6 +367,8 @@ class PopoverWindow(QWidget):
             self.open_onboarding.emit()
         elif self._banner_action == "retry":
             self.client.restart_brain_and_reconnect()
+        elif self._banner_action == "drive":
+            self._select_mode("drive")
         else:
             self._emit_settings_tab("Models & Keys")
 
