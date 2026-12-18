@@ -277,7 +277,10 @@ class OverlayWindow(QWidget):
                 rem = item.ttl_s - (now - item.created_at)
                 if rem < 1.0:
                     alpha = max(0.0, rem)
-            self._paint_draw_item(painter, item, alpha)
+            try:
+                self._paint_draw_item(painter, item, alpha)
+            except Exception:
+                continue
 
         if self._show_buddy:
             self._paint_companion(painter)
@@ -361,9 +364,16 @@ class OverlayWindow(QWidget):
             painter.drawRoundedRect(rect, 6.0, 6.0)
             self._paint_tag(painter, rect.topLeft(), str(a.get("label", "")), color, alpha)
         elif v == "circle":
-            cx, cy, r = a["x"] * sx, a["y"] * sy, a["r"] * ((sx + sy) * 0.5)
-            painter.drawEllipse(QPointF(cx, cy), r, r)
-            self._paint_tag(painter, QPointF(cx - r, cy - r - 24), str(a.get("label", "")), color, alpha)
+            if "r" in a:
+                cx, cy, r = a["x"] * sx, a["y"] * sy, a["r"] * ((sx + sy) * 0.5)
+                painter.drawEllipse(QPointF(cx, cy), r, r)
+                self._paint_tag(painter, QPointF(cx - r, cy - r - 24), str(a.get("label", "")), color, alpha)
+            else:
+                x, y = a.get("x", 0) * sx, a.get("y", 0) * sy
+                w = max(4.0, a.get("w", 28) * sx)
+                h = max(4.0, a.get("h", 28) * sy)
+                painter.drawEllipse(QRectF(x, y, w, h))
+                self._paint_tag(painter, QPointF(x, y - 24), str(a.get("label", "")), color, alpha)
         elif v == "ellipse":
             rect = QRectF(a["x"] * sx, a["y"] * sy, a["w"] * sx, a["h"] * sy)
             painter.drawEllipse(rect)

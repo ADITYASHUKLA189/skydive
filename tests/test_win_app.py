@@ -305,3 +305,32 @@ def test_brain_client_end_to_end_dry_run(tmp_path: Path, monkeypatch: pytest.Mon
         if srv_loop is not None and stop_ev is not None:
             srv_loop.call_soon_threadsafe(stop_ev.set)
         t.join(timeout=3.0)
+
+
+def test_overlay_circle_bbox_and_radius_render(monkeypatch):
+    """OverlayWindow paints both {x,y,r} and LiveAgent find {x,y,w,h} circle payloads without KeyError."""
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtGui import QImage, QPainter
+    from PySide6.QtWidgets import QApplication
+
+    from freefall.win_app.overlay import OverlayWindow
+
+    app = QApplication.instance() or QApplication([])
+    overlay = OverlayWindow()
+    overlay.resize(640, 480)
+    overlay.add_ink_draw({"shape": "circle", "params": {"x": 200, "y": 200, "r": 25, "label": "rad"}}, frame_w=1280, frame_h=720)
+    overlay.add_ink_draw({"shape": "circle", "params": {"x": 100, "y": 100, "w": 28, "h": 28, "label": "bbox"}}, frame_w=1280, frame_h=720)
+    assert len(overlay._drawings) == 2
+
+    img = QImage(640, 480, QImage.Format.Format_ARGB32)
+    painter = QPainter(img)
+    try:
+        for item in overlay._drawings:
+            overlay._paint_draw_item(painter, item, 1.0)
+    finally:
+        painter.end()
+
+    pix = overlay.grab()
+    assert not pix.isNull()
+    overlay.close()
+    app.processEvents()
