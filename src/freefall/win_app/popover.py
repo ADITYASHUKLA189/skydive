@@ -524,10 +524,17 @@ class PopoverWindow(QWidget):
 
     def _toggle_live(self) -> None:
         if self._live_on:
+            self.prefs.live_auto_start = False
+            self.prefs.save()
             self.client.stop_live()
             return
+        self.prefs.continuous_voice = False
+        self.prefs.live_auto_start = True
+        self.prefs.save()
         ok, err = self.client.start_live()
         if not ok and err:
+            self.prefs.live_auto_start = False
+            self.prefs.save()
             self._live_btn.setChecked(False)
             QMessageBox.information(self, "Live mode", err)
         elif self.prefs.mode == "drive":
@@ -539,6 +546,9 @@ class PopoverWindow(QWidget):
             self.prefs.save()
             self.client.stop_continuous_voice()
             return
+        if self._live_on or self.prefs.live_auto_start:
+            self.prefs.live_auto_start = False
+            self.client.stop_live()
         ok, err = self.client.start_continuous_voice()
         if not ok and err:
             self._cont_btn.setChecked(False)

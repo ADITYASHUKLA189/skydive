@@ -146,7 +146,7 @@ class BrainLauncher:
         env.setdefault("FREEFALL_MAX_TURNS", str(prefs.max_turns))
         env.setdefault("FREEFALL_MAX_SECONDS", str(float(prefs.max_seconds)))
         if prefs.provider.startswith(("gemini:", "google:")) and not env.get("FREEFALL_GROUNDER"):
-            env["FREEFALL_GROUNDER"] = prefs.provider
+            env["FREEFALL_GROUNDER"] = "gemini:gemini-2.5-flash"
         return env, token
 
     def ensure_running(self, prefs: WindowsAppPrefs) -> tuple[bool, str | None, str | None]:
@@ -283,6 +283,7 @@ class BrainClient(QObject):
         self._audio_recording = False
         self._continuous_voice = False
         self._live_on = False
+        self._for_live = False
         self._vad: EnergyVAD | None = None
         self._vad_in_speech = False
         self._audio_stream = None
@@ -485,6 +486,7 @@ class BrainClient(QObject):
             return False, "Install voice support: pip install -e '.[voice]'"
 
         self._audio_recording = True
+        self._for_live = bool(for_live)
         self._audio_seq = 0
         self._vad = (
             EnergyVAD(rate=24000, min_db=-38.0, margin_db=14.0, hangover_ms=500, start_ms=100)
@@ -506,8 +508,9 @@ class BrainClient(QObject):
                     peak = val
             self.voice_level.emit(min(1.0, peak / 22000.0))
 
-            if self._live_on or for_live:
-                self._send_audio_pcm(pcm)
+            if self._for_live:
+                if self._live_on:
+                    self._send_audio_pcm(pcm)
                 return
 
             if self._vad is not None:
@@ -555,6 +558,7 @@ class BrainClient(QObject):
         was_vad = self._vad is not None and self._vad_in_speech
         self._audio_recording = False
         self._continuous_voice = False
+        self._for_live = False
         self._vad = None
         self._vad_in_speech = False
         stream = self._audio_stream

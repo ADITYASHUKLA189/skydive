@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+import sys
 import time
 from dataclasses import dataclass
 from typing import Any, Awaitable, Callable
@@ -360,7 +361,8 @@ class Resolver:
             try:
                 async with asyncio.timeout(15):
                     pt = await self.grounder.locate(target, frame)
-            except Exception:
+            except Exception as exc:
+                print(f"live grounder error ({self.grounder.name}): {type(exc).__name__}: {exc}"[:240], file=sys.stderr, flush=True)
                 pt = None
             if pt:
                 self.stats["grounder"] += 1

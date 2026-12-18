@@ -38,8 +38,10 @@ Act with tools as soon as the request is clear, even mid-sentence; harmless step
 
 Tools:
 - act(lines): run Freefall command lines in order, one per item:
+    open "App"         open "https://..."
     click @"target"    double @"target"    move @"target"    scroll @"target" 0 5
     type "text"        press enter         press {"ctrl" if sys.platform == "win32" else "cmd"}+a       wait 300
+  {"On Windows, open \"App\" (e.g. open \"chrome\", open \"brave\") or open \"https://...\" directly launches an app or website without hunting for icons." if sys.platform == "win32" else "On desktop app clients, open \"App\" or open \"https://...\" launches an app or website directly."}
   @"target" is a short description of a visible element ("search field", "Search button", "second result"); Freefall locates it. A ref from find (@t1) also works. Never write pixel coordinates.
   To fill a field: click @"the field", then type "text", then press enter if it should submit.
 - find(target): check whether an element exists and where; returns a ref like t1.
@@ -49,16 +51,16 @@ Tools:
     circle @"target" 30    step 1 @"target" "Type here"    label @"target" "This one"    arrow 40 40 @"target"
     answer "a written answer with details"    clear
   @"target" becomes the target's centre. Drawings fade after a few seconds; Esc clears them.
-- task(op, text): op "delegate" hands long or multi-app jobs to the planner (it works while you keep talking; you get a note when it ends), "add" notes a task for later, "status" lists tasks, "stop" stops the delegated job.
+- task(op, text): op "add" notes a task, "status" lists tasks, "stop" stops any background task, "delegate" hands a task to the background planner (avoid "delegate" unless asked — execute commands directly step-by-step with act, find, and check instead).
 
-If a tool fails, fix it or tell the user in a few words. If the user corrects you, follow the correction. Spelled letters ("J E V") mean that exact word."""
+Only act on clear spoken commands from the user; ignore background noise or unclear fragments. After opening an app or site with open "...", wait briefly (e.g. wait 1500) or observe the next screen frame before clicking or typing into it. If a tool fails, fix it or tell the user in a few words. If the user corrects you, follow the correction. Spelled letters ("J E V") mean that exact word."""
 
 ACT_LINE_LIMIT = 12
 
 TOOLS = [
     ToolSpec(
         "act",
-        'Run Freefall command lines in order (click @"target", type "text", press KEY, scroll, wait). Use @"description" or a find ref instead of coordinates.',
+        'Run Freefall command lines in order (open "App", open "https://...", click @"target", type "text", press KEY, scroll, wait). Use @"description" or a find ref instead of coordinates.',
         {
             "type": "object",
             "properties": {
@@ -407,7 +409,9 @@ class LiveAgent:
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
-                self.metrics.errors.append(f"{type(exc).__name__}: {exc}"[:200])
+                msg = f"{type(exc).__name__}: {exc}"[:200]
+                self.metrics.errors.append(msg)
+                print(f"live event error: {msg}", file=sys.stderr, flush=True)
             if ev.kind == "closed":
                 if self.s.live is self:
                     await self.s.live_stop(disconnected=True)
@@ -475,7 +479,9 @@ class LiveAgent:
         elif ev.kind == "usage" and ev.usage:
             self.metrics.usage.add(ev.usage)
         elif ev.kind == "error":
-            self.metrics.errors.append(ev.text[:200])
+            msg = ev.text[:200]
+            self.metrics.errors.append(msg)
+            print(f"live backend error: {msg}", file=sys.stderr, flush=True)
 
     # ------------------------------------------------------------------- tools
     async def _tool(self, ev: LiveEvent) -> None:

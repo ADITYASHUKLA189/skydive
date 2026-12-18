@@ -40,6 +40,21 @@ def test_prefs_roundtrip_and_drive_gate(tmp_path: Path, monkeypatch: pytest.Monk
     assert loaded.effective_decider() == "structured:openrouter:google/gemini-3.1-flash-lite"
     assert loaded.max_turns == 24
     assert loaded.max_seconds == 300
+    assert loaded.live_auto_start is True
+
+
+def test_live_agent_resolves_open_commands() -> None:
+    import asyncio
+    from types import SimpleNamespace
+    from freefall.live.agent import LIVE_PROMPT, LiveAgent
+
+    assert 'open "App"' in LIVE_PROMPT and 'open "https://..."' in LIVE_PROMPT
+    sess = SimpleNamespace(ring=SimpleNamespace(newest=lambda: None), clock=SimpleNamespace(now=lambda: 0.0))
+    agent = LiveAgent(sess, backend=SimpleNamespace(), resolver=SimpleNamespace(), decider=SimpleNamespace())
+    line_app, err_app = asyncio.run(agent._resolve_line('open "chrome"'))
+    line_url, err_url = asyncio.run(agent._resolve_line('open "https://youtube.com"'))
+    assert err_app is None and line_app == 'open "chrome"'
+    assert err_url is None and line_url == 'open "https://youtube.com"'
 
 
 def test_clean_transcript_drops_timestamps_and_noise() -> None:

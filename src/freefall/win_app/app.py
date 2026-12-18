@@ -308,8 +308,12 @@ class FreefallWindowsApp(QObject):
             "unreachable": PALETTE["cutaway"],
         }.get(state, PALETTE["ink3"])
         self.tray.setIcon(_make_tray_icon(color))
-        if state == "connected" and self.prefs.continuous_voice:
-            self.client.start_continuous_voice()
+        if state == "connected":
+            if self.prefs.live_auto_start and self.client.voice_available():
+                if not self.client._live_on:
+                    self.client.start_live()
+            elif self.prefs.continuous_voice and self.client.voice_available():
+                self.client.start_continuous_voice()
 
     def _on_label_changed(self, label: str) -> None:
         self.popover.set_activity_label(label)
@@ -422,12 +426,18 @@ class FreefallWindowsApp(QObject):
         self.popover.set_voice_level(level)
         self.overlay.set_voice_level(level)
 
+    def _retry_live_if_wanted(self) -> None:
+        if self.prefs.live_auto_start and not self.client._live_on and self.client._ws is not None:
+            self.client.start_live()
+
     def _on_live_state(self, on: bool, provider: str, error: str) -> None:
         self.popover.set_live_state(on, provider, error)
         if on:
             self.overlay.set_state_label("Listening", notice="Live mode on", ttl_s=2.0)
         elif error:
             self.overlay.set_state_label("Error", notice=error, ttl_s=3.5)
+            if self.prefs.live_auto_start and "closed" in error.lower():
+                QTimer.singleShot(1500, self._retry_live_if_wanted)
 
     def _on_live_transcript(self, role: str, text: str, final: bool) -> None:
         self.popover.set_live_transcript(role, text, final)
